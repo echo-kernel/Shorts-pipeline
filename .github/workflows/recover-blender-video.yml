@@ -25,7 +25,7 @@ jobs:
       - name: Install recovery tools
         run: |
           python -m pip install --upgrade pip
-          pip install kaggle
+          pip install kaggle six
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           from pathlib import Path
-          import subprocess, json, sys
+          import subprocess, json
 
           root = Path("recovery/kaggle-output")
           frames = sorted(root.rglob("blender_eevee_*.png"))
@@ -66,13 +66,11 @@ jobs:
           if len(frames) < 120 or missing:
               raise SystemExit("Recovered frames are incomplete; refusing to create or commit a misleading short video.")
 
-          # Normalize the frame sequence into a clean, zero-padded folder.
           normalized = Path("recovery/normalized-frames")
           normalized.mkdir(parents=True, exist_ok=True)
           for p in frames:
               idx = int(p.stem.rsplit("_", 1)[1])
-              target = normalized / f"frame_{idx:04d}.png"
-              target.write_bytes(p.read_bytes())
+              (normalized / f"frame_{idx:04d}.png").write_bytes(p.read_bytes())
 
           output = Path("recovery/blender_engine_recovered.mp4")
           subprocess.run([
