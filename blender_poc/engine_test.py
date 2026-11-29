@@ -201,6 +201,28 @@ try:
 except Exception:
     pass
 
+def encode_sequence(prefix, output_name):
+    frames=sorted(OUT.glob(f"{prefix}_*.png"))
+    print(f"{prefix}: found {len(frames)} rendered frames")
+    if not frames:
+        return False
+    # Encode immediately after each pass so a later optional pass cannot
+    # prevent the already-rendered primary video from being created.
+    pattern=str(OUT/(prefix+"_%04d.png"))
+    target=OUT/output_name
+    cmd=["ffmpeg","-y","-framerate",str(FPS),"-start_number","1","-i",pattern,
+         "-frames:v",str(len(frames)),"-c:v","libx264","-preset","fast",
+         "-crf","18","-pix_fmt","yuv420p","-movflags","+faststart",str(target)]
+    try:
+        subprocess.run(cmd,check=True)
+        if target.exists() and target.stat().st_size > 10000:
+            print(f"VIDEO_READY {target} ({target.stat().st_size} bytes)")
+            return True
+        print(f"ERROR: encoded video missing or too small: {target}")
+    except Exception as e:
+        print(f"VIDEO_ENCODING_ERROR {output_name}: {e!r}")
+    return False
+
 def render_engine(engine_name, gpu=False):
     scene.render.engine=engine_name
     if engine_name=="CYCLES":
@@ -216,32 +238,32 @@ def render_engine(engine_name, gpu=False):
             print("Cycles GPU setup note:",e)
     start=time.time()
     scene.frame_set(1)
-    scene.render.filepath=str(OUT/(engine_name.lower()+"_"))
+    prefix=engine_name.lower()
+    scene.render.filepath=str(OUT/(prefix+"_"))
     bpy.ops.render.render(animation=True)
     elapsed=time.time()-start
-    return elapsed
+    encoded=encode_sequence(prefix, f"blender_engine_{prefix}.mp4")
+    return elapsed, encoded
 
 results={"blender_version":bpy.app.version_string,"gpu":os.getenv("NVIDIA_VISIBLE_DEVICES","unknown"),"frames":FRAMES,"resolution":"720x1280","fps":FPS}
-# Eevee is the primary fast-render benchmark.
+# Eevee is the primary render. Encode it immediately before attempting Cycles.
 try:
-    results["eevee_seconds"]=render_engine("BLENDER_EEVEE_NEXT" if bpy.app.version >= (4,2,0) else "BLENDER_EEVEE")
+    results["eevee_seconds"], results["eevee_video_created"] = render_engine(
+        "BLENDER_EEVEE_NEXT" if bpy.app.version >= (4,2,0) else "BLENDER_EEVEE")
 except Exception as e:
     results["eevee_error"]=repr(e)
-# Cycles GPU is measured separately; failures are recorded rather than hiding them.
+    print("EEVEE_RENDER_ERROR",repr(e))
+
+# Cycles GPU remains an optional benchmark; it cannot erase the Eevee MP4.
 try:
-    results["cycles_gpu_seconds"]=render_engine("CYCLES",gpu=True)
+    results["cycles_gpu_seconds"], results["cycles_video_created"] = render_engine("CYCLES",gpu=True)
 except Exception as e:
     results["cycles_gpu_error"]=repr(e)
+    print("CYCLES_RENDER_ERROR",repr(e))
 
-# Encode the Eevee sequence to MP4 if it rendered successfully.
-eevee_frames=sorted(OUT.glob("eevee_*.png"))
-if eevee_frames:
-    subprocess.run(["ffmpeg","-y","-framerate",str(FPS),"-i",str(OUT/"eevee_%04d.png"),"-c:v","libx264","-preset","fast","-crf","18","-pix_fmt","yuv420p",str(OUT/"blender_engine_eevee.mp4")],check=True)
-# Cycles preview as optional MP4
-cycles_frames=sorted(OUT.glob("cycles_*.png"))
-if cycles_frames:
-    subprocess.run(["ffmpeg","-y","-framerate",str(FPS),"-i",str(OUT/"cycles_%04d.png"),"-c:v","libx264","-preset","fast","-crf","18","-pix_fmt","yuv420p",str(OUT/"blender_engine_cycles.mp4")],check=True)
-
+# Always write a result manifest, even when one or both render passes fail.
+results["files"]=[{"name":p.name,"bytes":p.stat().st_size} for p in sorted(OUT.iterdir()) if p.is_file()]
 (OUT/"benchmark.json").write_text(json.dumps(results,indent=2))
 print("BLENDER_POC_RESULTS",json.dumps(results))
 print("OUTPUT_DIR",OUT)
+print("OUTPUT_FILES",json.dumps(results["files"]))
