@@ -51,20 +51,31 @@ jobs:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
           set -euo pipefail
+          slug="apuravjadhav/blender-engine-poc"
           for attempt in $(seq 1 180); do
-            status="$(kaggle kernels status apuravjadhav/blender-engine-poc 2>&1 || true)"
-            echo "$status"
+            echo "Checking Kaggle kernel status (attempt $attempt/180): $slug"
+            set +e
+            status="$(kaggle kernels status "$slug" 2>&1)"
+            status_code=$?
+            set -e
+            printf '%s\\n' "$status"
+
+            if [ "$status_code" -ne 0 ]; then
+              echo "::error::Kaggle status check failed (exit $status_code). The kernel may not exist, may not be accessible to this API token, or the slug may be incorrect."
+              exit "$status_code"
+            fi
+
             if echo "$status" | grep -Eqi 'complete|KernelWorkerStatus.COMPLETE'; then
               echo "Kaggle Blender benchmark completed."
               exit 0
             fi
             if echo "$status" | grep -Eqi 'error|failed|cancel'; then
-              echo "Kaggle Blender benchmark failed."
+              echo "::error::Kaggle Blender benchmark reported a failed or cancelled state."
               exit 1
             fi
             sleep 120
           done
-          echo "Timed out waiting for Kaggle kernel."
+          echo "::error::Timed out waiting for Kaggle kernel."
           exit 1
 
       - name: Download Blender render and benchmark
@@ -74,7 +85,7 @@ jobs:
           set -euo pipefail
           mkdir -p blender-poc-output
           kaggle kernels output apuravjadhav/blender-engine-poc -p blender-poc-output
-          find blender-poc-output -type f -printf '%p (%s bytes)\n'
+          find blender-poc-output -type f -printf '%p (%s bytes)\\n'
           test -n "$(find blender-poc-output -type f -name '*.mp4' -print -quit)" || {
             echo "No rendered MP4 was returned by Kaggle."
             exit 1
