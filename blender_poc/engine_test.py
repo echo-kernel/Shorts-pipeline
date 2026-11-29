@@ -238,7 +238,7 @@ def render_engine(engine_name, gpu=False):
             print("Cycles GPU setup note:",e)
     start=time.time()
     scene.frame_set(1)
-    prefix=engine_name.lower()
+    prefix="eevee" if engine_name.startswith("BLENDER_EEVEE") else "cycles"
     scene.render.filepath=str(OUT/(prefix+"_"))
     bpy.ops.render.render(animation=True)
     elapsed=time.time()-start
