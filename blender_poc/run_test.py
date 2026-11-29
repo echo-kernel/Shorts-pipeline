@@ -13,7 +13,19 @@ if not blender:
 subprocess.run([blender,"--version"],check=True)
 print("GPU devices:")
 subprocess.run(["nvidia-smi"],check=False)
-script=Path(__file__).with_name("engine_test.py")
+# Kaggle script kernels expose the selected code file as /kaggle/src/script.py;
+# sibling repository files are not guaranteed to be mounted beside it.
+# Fetch the companion scene script from this exact repository branch.
+import urllib.request
+script=WORK / "engine_test.py"
+source_url="https://raw.githubusercontent.com/echo-kernel/Shorts-pipeline/blender-kaggle-poc/blender_poc/engine_test.py"
+print("Fetching Blender scene script:", source_url)
+with urllib.request.urlopen(source_url, timeout=60) as response:
+    source=response.read()
+if len(source) < 1000:
+    raise RuntimeError(f"Downloaded Blender scene script is unexpectedly small: {len(source)} bytes")
+script.write_bytes(source)
+print(f"Scene script ready: {script} ({len(source)} bytes)")
 env=os.environ.copy()
 env.setdefault("BLENDER_TEST_FRAMES","120")
 subprocess.run([blender,"-b","-t","4","--python",str(script)],check=True,env=env)
