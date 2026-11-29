@@ -72,7 +72,8 @@ piston.scale.y=.78
 rings=[]
 for z in (.39,.47,.55):
     r=cylinder("Piston compression ring", (0,0,z), .69,.035, copper)
-    r.scale.y=.78; rings.append(r)
+    r.scale.y=.78
+    rings.append((r, z-.25))
 # Crankshaft and crank webs
 crank_center=Vector((0,0,-1.72))
 mainshaft=cylinder("Crankshaft main journal", (0,0,-1.72), .19,2.7,steel,"Y")
@@ -121,8 +122,8 @@ for f in range(1,FRAMES+1,2):
     z=z_top-r*(1-math.cos(theta)) - (L-math.sqrt(max(.001,L*L-(r*math.sin(theta))**2)))
     piston.location=(0,0,z)
     piston.keyframe_insert(data_path="location",frame=f)
-    for ring in rings:
-        ring.location.z=z+(ring.location.z-.25)
+    for ring, ring_offset in rings:
+        ring.location.z=z+ring_offset
         ring.keyframe_insert(data_path="location",frame=f)
     pin=(r*math.sin(theta),0,-1.72+r*math.cos(theta))
     crankpin.location=pin; crankpin.keyframe_insert(data_path="location",frame=f)
