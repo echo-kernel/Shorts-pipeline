@@ -44,6 +44,7 @@ jobs:
           test -n "${KAGGLE_API_TOKEN:-}" || { echo "KAGGLE_API_TOKEN secret is missing."; exit 1; }
           cd blender_poc
           kaggle kernels push -p .
+          echo "Kaggle push completed. Canonical notebook URL: https://www.kaggle.com/code/apuravjadhav/blender-engine-animation-poc"
           cd ..
 
       - name: Wait for Blender benchmark
@@ -51,7 +52,7 @@ jobs:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
           set -euo pipefail
-          slug="apuravjadhav/blender-engine-poc"
+          slug="apuravjadhav/blender-engine-animation-poc"
           for attempt in $(seq 1 180); do
             echo "Checking Kaggle kernel status (attempt $attempt/180): $slug"
             set +e
