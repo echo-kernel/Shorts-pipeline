@@ -1,0 +1,119 @@
+name: Recover Blender Video from Kaggle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Blender POC branch
+        uses: actions/checkout@v4
+        with:
+          ref: blender-kaggle-poc
+          fetch-depth: 0
+
+      - name: Set up Python and Kaggle CLI
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install recovery tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install kaggle
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Download previously published Kaggle output
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "${KAGGLE_API_TOKEN:-}" || { echo "::error::KAGGLE_API_TOKEN secret is missing."; exit 1; }
+          mkdir -p recovery/kaggle-output
+          kaggle kernels output apuravjadhav/blender-engine-animation-poc -p recovery/kaggle-output
+          find recovery/kaggle-output -type f -printf '%p (%s bytes)\\n'
+
+      - name: Rebuild MP4 from recovered Eevee frames
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess, json, sys
+
+          root = Path("recovery/kaggle-output")
+          frames = sorted(root.rglob("blender_eevee_*.png"))
+          print(f"Recovered Eevee PNG frames: {len(frames)}")
+          if not frames:
+              raise SystemExit("No blender_eevee_*.png frames were found in Kaggle's published output.")
+
+          numbers = []
+          for p in frames:
+              try:
+                  numbers.append(int(p.stem.rsplit("_", 1)[1]))
+              except ValueError:
+                  pass
+          if len(numbers) != len(frames):
+              raise SystemExit("Some Eevee frame names do not end in a numeric frame index.")
+          numbers.sort()
+          missing = sorted(set(range(numbers[0], numbers[-1] + 1)) - set(numbers))
+          print(f"Frame range: {numbers[0]}..{numbers[-1]}; missing indices: {missing[:25]}")
+          if len(frames) < 120 or missing:
+              raise SystemExit("Recovered frames are incomplete; refusing to create or commit a misleading short video.")
+
+          # Normalize the frame sequence into a clean, zero-padded folder.
+          normalized = Path("recovery/normalized-frames")
+          normalized.mkdir(parents=True, exist_ok=True)
+          for p in frames:
+              idx = int(p.stem.rsplit("_", 1)[1])
+              target = normalized / f"frame_{idx:04d}.png"
+              target.write_bytes(p.read_bytes())
+
+          output = Path("recovery/blender_engine_recovered.mp4")
+          subprocess.run([
+              "ffmpeg", "-y", "-framerate", "24",
+              "-i", str(normalized / "frame_%04d.png"),
+              "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+              "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+              str(output)
+          ], check=True)
+
+          probe = subprocess.run([
+              "ffprobe", "-v", "error", "-show_entries",
+              "format=duration,size:stream=width,height,nb_frames",
+              "-of", "json", str(output)
+          ], check=True, capture_output=True, text=True)
+          info = json.loads(probe.stdout)
+          print(json.dumps(info, indent=2))
+          duration = float(info.get("format", {}).get("duration", 0))
+          if duration < 4.5 or output.stat().st_size < 100_000:
+              raise SystemExit("Encoded MP4 failed validation (unexpected duration or file size).")
+          print(f"VIDEO_RECOVERED={output} ({output.stat().st_size} bytes)")
+          PY
+
+      - name: Commit recovered video to Blender POC branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p blender_poc/recovered
+          cp recovery/blender_engine_recovered.mp4 blender_poc/recovered/blender_engine_recovered.mp4
+          git add blender_poc/recovered/blender_engine_recovered.mp4
+          if git diff --cached --quiet; then
+            echo "Recovered video is already committed."
+          else
+            git commit -m "Recover Blender Eevee animation video from Kaggle frames"
+            git push origin HEAD:blender-kaggle-poc
+          fi
+
+      - name: Upload recovered video
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-engine-recovered-video
+          path: recovery/blender_engine_recovered.mp4
+          retention-days: 30
