@@ -85,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p blender-poc-output
-          kaggle kernels output apuravjadhav/blender-engine-poc -p blender-poc-output
+          kaggle kernels output apuravjadhav/blender-engine-animation-poc -p blender-poc-output
           find blender-poc-output -type f -printf '%p (%s bytes)\n'
           test -n "$(find blender-poc-output -type f -name '*.mp4' -print -quit)" || {
             echo "No rendered MP4 was returned by Kaggle."
