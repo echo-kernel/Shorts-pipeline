@@ -1,0 +1,119 @@
+name: Recover Existing Kaggle Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_number:
+        description: "Video number from the failed GitHub run"
+        required: true
+        type: string
+        default: "0005"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recover-kaggle-video
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Set up Python and Kaggle CLI
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Kaggle CLI
+        run: |
+          python -m pip install --upgrade pip
+          pip install kaggle
+
+      - name: Download the existing Kaggle notebook output
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KAGGLE_API_TOKEN:-}" ]; then
+            echo "KAGGLE_API_TOKEN secret is missing."
+            exit 1
+          fi
+          echo "Checking saved output for apuravjadhav/shorts-pipeline-wan..."
+          kaggle kernels status apuravjadhav/shorts-pipeline-wan
+          mkdir -p recovered-kaggle-output
+          kaggle kernels output apuravjadhav/shorts-pipeline-wan -p recovered-kaggle-output
+          echo "Downloaded files:"
+          find recovered-kaggle-output -type f -printf '%p (%s bytes)\n'
+
+      - name: Validate and stage the recovered MP4
+        id: stage
+        env:
+          VIDEO_NUMBER: ${{ inputs.video_number }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import re
+          import shutil
+          from pathlib import Path
+
+          number = os.environ["VIDEO_NUMBER"].strip()
+          if not re.fullmatch(r"\d{4}", number):
+              raise SystemExit("video_number must contain exactly four digits.")
+
+          root = Path("recovered-kaggle-output")
+          candidates = [p for p in root.rglob("*.mp4") if p.is_file()]
+          if not candidates:
+              raise SystemExit(
+                  "Kaggle returned no MP4. The saved notebook output may have expired "
+                  "or the latest saved version may not contain the finished video."
+              )
+
+          preferred = [p for p in candidates if p.name == "historical_short.mp4"]
+          source = preferred[0] if preferred else max(candidates, key=lambda p: p.stat().st_size)
+          size = source.stat().st_size
+          if size < 10_000:
+              raise SystemExit(f"MP4 is unexpectedly small ({size} bytes): {source}")
+          if size > 95 * 1024 * 1024:
+              raise SystemExit(
+                  f"MP4 is {size / 1024 / 1024:.1f} MiB; larger than the safe "
+                  "GitHub repository upload limit. No file was committed."
+              )
+          with source.open("rb") as f:
+              header = f.read(12)
+          if len(header) < 12 or header[4:8] != b"ftyp":
+              raise SystemExit(f"Downloaded file does not have a valid MP4 ftyp header: {source}")
+
+          destination = Path("videos") / f"video-{number}-recovered.mp4"
+          destination.parent.mkdir(parents=True, exist_ok=True)
+          if destination.exists():
+              raise SystemExit(f"Refusing to overwrite existing file: {destination}")
+          shutil.copy2(source, destination)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"path={destination.as_posix()}\n")
+          print(f"Validated recovered video: {destination} ({size} bytes)")
+          PY
+
+      - name: Commit recovered video to GitHub
+        env:
+          VIDEO_PATH: ${{ steps.stage.outputs.path }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$VIDEO_PATH"
+          git commit -m "Recover completed Kaggle video #${{ inputs.video_number }}"
+          branch="$GITHUB_REF_NAME"
+          git fetch origin "$branch"
+          git rebase "origin/$branch"
+          git push origin "HEAD:$branch"
+          echo "Recovered MP4 committed and pushed to $branch."
