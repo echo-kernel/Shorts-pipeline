@@ -1,6 +1,9 @@
 import gc
 import subprocess
+import sys
 from pathlib import Path
+
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "diffusers==0.43.0", "accelerate", "transformers", "ftfy", "imageio-ffmpeg"], check=True)
 
 import torch
 from diffusers import WanPipeline
