@@ -1,6 +1,7 @@
 name: Fantasy Kingdom 3D Visual Test
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - fantasy-kingdom-test
