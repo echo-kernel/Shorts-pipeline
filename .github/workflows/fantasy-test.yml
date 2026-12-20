@@ -1,0 +1,112 @@
+name: Fantasy Kingdom 3D Visual Test
+
+on:
+  push:
+    branches:
+      - fantasy-kingdom-test
+    paths:
+      - "fantasy_kaggle/**"
+      - ".github/workflows/fantasy-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fantasy-kingdom-wan-test
+  cancel-in-progress: false
+
+jobs:
+  submit-render-and-collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout isolated fantasy test branch
+        uses: actions/checkout@v4
+        with:
+          ref: fantasy-kingdom-test
+
+      - name: Set up Python and Kaggle CLI
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Kaggle CLI
+        run: |
+          python -m pip install --upgrade pip
+          pip install kaggle
+
+      - name: Validate Kaggle token and files
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "${KAGGLE_API_TOKEN:-}" || { echo "::error::KAGGLE_API_TOKEN secret is missing."; exit 1; }
+          test -f fantasy_kaggle/kernel-metadata.json
+          test -f fantasy_kaggle/fantasy_runner.py
+          python -m json.tool fantasy_kaggle/kernel-metadata.json >/dev/null
+
+      - name: Submit isolated Wan 2.1 fantasy test to Kaggle
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          kaggle kernels push -p fantasy_kaggle
+          echo "Submitted private GPU kernel: https://www.kaggle.com/code/apuravjadhav/fantasy-kingdom-test"
+
+      - name: Wait for Kaggle render to finish
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          slug="apuravjadhav/fantasy-kingdom-test"
+          for attempt in $(seq 1 170); do
+            echo "Kaggle status check $attempt/170"
+            set +e
+            status="$(kaggle kernels status "$slug" 2>&1)"
+            code=$?
+            set -e
+            printf '%s\n' "$status"
+            if [ "$code" -ne 0 ]; then
+              echo "::warning::Status lookup failed; retrying."
+              sleep 120
+              continue
+            fi
+            if echo "$status" | grep -Eqi 'complete|KernelWorkerStatus.COMPLETE'; then
+              echo "Kaggle kernel completed."
+              exit 0
+            fi
+            if echo "$status" | grep -Eqi 'error|failed|cancel'; then
+              echo "::error::Kaggle kernel reported failure."
+              exit 1
+            fi
+            sleep 120
+          done
+          echo "::error::Timed out waiting for Kaggle GPU render."
+          exit 1
+
+      - name: Download Kaggle output even if rendering failed
+        if: always()
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          mkdir -p fantasy-test-output
+          kaggle kernels output apuravjadhav/fantasy-kingdom-test -p fantasy-test-output || echo "Kaggle output was not available."
+          find fantasy-test-output -type f -printf '%p (%s bytes)\n' || true
+
+      - name: Upload rendered test as GitHub Actions artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fantasy-kingdom-wan-test
+          path: fantasy-test-output/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Verify MP4 exists
+        if: always()
+        run: |
+          if find fantasy-test-output -type f -name '*.mp4' -size +100k -print -quit | grep -q .; then
+            echo "A non-empty MP4 was recovered from Kaggle."
+          else
+            echo "::warning::No MP4 has been recovered. Inspect Kaggle logs and runner output."
+          fi
